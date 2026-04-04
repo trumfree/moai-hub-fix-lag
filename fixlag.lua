@@ -1,81 +1,43 @@
--- [[ MOAI HUB: PREMIUM EDITION ]] --
+-- [[ MOAI HUB: SILENT AIM & HITBOX EXPANDER ]] --
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
-local UserInputService = game:GetService("UserInputService")
 local LocalPlayer = Players.LocalPlayer
-local Camera = workspace.CurrentCamera
 local Mouse = LocalPlayer:GetMouse()
+local Camera = workspace.CurrentCamera
 
--- CẤU HÌNH (Bạn có thể sửa tại đây)
-local Config = {
-    Aimbot = true,
+-- CẤU HÌNH SIÊU CẤP
+_G.MoaiConfig = {
     SilentAim = true,
-    ESP = true,
-    WallCheck = true,
-    FOV = 200,
-    Smoothness = 0.1, -- Càng thấp càng mượt
-    TargetPart = "HumanoidRootPart" -- "Head" nếu muốn headshot liên tục
+    HitboxSize = 15, -- Kích thước Hitbox (10-20 là vừa, cao quá dễ bị kick)
+    HitboxTransparency = 0.5, -- Độ trong suốt của khối Hitbox đỏ
+    TeamCheck = true, -- Không bắn đồng đội
+    FOV = 250
 }
 
--- 1. TẠO UI TỐI GIẢN (Draggable - Có thể kéo đi được)
-local ScreenGui = Instance.new("ScreenGui", game:GetService("CoreGui"))
-local MainFrame = Instance.new("Frame", ScreenGui)
-MainFrame.Size = UDim2.new(0, 180, 0, 120)
-MainFrame.Position = UDim2.new(0, 50, 0.5, -60)
-MainFrame.BackgroundColor3 = Color3.fromRGB(10, 10, 10)
-MainFrame.BorderSizePixel = 2
-MainFrame.BorderColor3 = Color3.fromRGB(255, 255, 255)
-MainFrame.Active = true
-MainFrame.Draggable = true -- Chỉ dành cho PC
+-- 1. VÒNG TRÒN FOV (Dùng để xác định vùng Silent Aim)
+local FOVCircle = Drawing.new("Circle")
+FOVCircle.Thickness = 1
+FOVCircle.Color = Color3.fromRGB(255, 0, 0)
+FOVCircle.Transparency = 0.5
+FOVCircle.Filled = false
+FOVCircle.Visible = true
+FOVCircle.Radius = _G.MoaiConfig.FOV
 
-local Title = Instance.new("TextLabel", MainFrame)
-Title.Size = UDim2.new(1, 0, 0, 30)
-Title.Text = "MOAI HUB 🗿"
-Title.TextColor3 = Color3.fromRGB(255, 255, 255)
-Title.BackgroundTransparency = 1
-Title.Font = Enum.Font.Code
-Title.TextSize = 16
-
-local function CreateBtn(name, pos, callback)
-    local btn = Instance.new("TextButton", MainFrame)
-    btn.Size = UDim2.new(0.9, 0, 0, 25)
-    btn.Position = UDim2.new(0.05, 0, 0, pos)
-    btn.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
-    btn.TextColor3 = Color3.fromRGB(255, 0, 0)
-    btn.Text = name .. ": ON"
-    btn.Font = Enum.Font.Code
-    btn.MouseButton1Click:Connect(function()
-        callback(btn)
-    end)
-    return btn
-end
-
--- 2. HÀM KIỂM TRA TƯỜNG (Wall Check)
-local function IsVisible(targetPart)
-    if not Config.WallCheck then return true end
-    local castPoints = {Camera.CFrame.Position, targetPart.Position}
-    local ignoreList = {LocalPlayer.Character, targetPart.Parent}
-    local params = RaycastParams.new()
-    params.FilterDescendantsInstances = ignoreList
-    params.FilterType = Enum.RaycastFilterType.Blacklist
-    
-    local result = workspace:Raycast(castPoints[1], castPoints[2] - castPoints[1], params)
-    return result == nil
-end
-
--- 3. HÀM TÌM MỤC TIÊU TỐT NHẤT
-local function GetTarget()
+-- 2. HÀM TÌM MỤC TIÊU GẦN CHUỘT NHẤT
+local function GetClosestTarget()
     local target = nil
-    local dist = math.huge
+    local shortestDistance = _G.MoaiConfig.FOV
+
     for _, p in pairs(Players:GetPlayers()) do
-        if p ~= LocalPlayer and p.Character and p.Character:FindFirstChild(Config.TargetPart) then
-            local part = p.Character[Config.TargetPart]
-            local pos, onScreen = Camera:WorldToViewportPoint(part.Position)
-            if onScreen and IsVisible(part) then
-                local mag = (Vector2.new(pos.X, pos.Y) - Vector2.new(Mouse.X, Mouse.Y)).Magnitude
-                if mag < dist and mag < Config.FOV then
+        if p ~= LocalPlayer and p.Character and p.Character:FindFirstChild("HumanoidRootPart") then
+            if _G.MoaiConfig.TeamCheck and p.Team == LocalPlayer.Team then continue end
+            
+            local pos, onScreen = Camera:WorldToViewportPoint(p.Character.HumanoidRootPart.Position)
+            if onScreen then
+                local distance = (Vector2.new(pos.X, pos.Y) - Vector2.new(Mouse.X, Mouse.Y)).Magnitude
+                if distance < shortestDistance then
                     target = p
-                    dist = mag
+                    shortestDistance = distance
                 end
             end
         end
@@ -83,50 +45,43 @@ local function GetTarget()
     return target
 end
 
--- 4. ESP BOX (PC XỊN NÊN CHẠY MƯỢT)
-local function CreateESP(player)
-    local box = Drawing.new("Square")
-    box.Visible = false
-    box.Color = Color3.fromRGB(255, 0, 0)
-    box.Thickness = 1
-    box.Filled = false
+-- 3. CƠ CHẾ SILENT AIM (Hooking Index)
+-- Cơ chế này giúp đạn tự bay vào mục tiêu kể cả khi bạn không chỉ thẳng tâm vào họ
+local mt = getrawmetatable(game)
+local oldIndex = mt.__index
+setreadonly(mt, false)
 
-    RunService.RenderStepped:Connect(function()
-        if Config.ESP and player.Character and player.Character:FindFirstChild("HumanoidRootPart") and player ~= LocalPlayer then
-            local rootPart = player.Character.HumanoidRootPart
-            local pos, onScreen = Camera:WorldToViewportPoint(rootPart.Position)
-            if onScreen then
-                local size = 2000 / pos.Z -- Box to nhỏ theo khoảng cách
-                box.Size = Vector2.new(size, size * 1.5)
-                box.Position = Vector2.new(pos.X - size/2, pos.Y - size/2)
-                box.Visible = true
-            else box.Visible = false end
-        else box.Visible = false end
-    end)
-end
-for _, p in pairs(Players:GetPlayers()) do CreateESP(p) end
-Players.PlayerAdded:Connect(CreateESP)
-
--- 5. LOGIC ĐIỀU KHIỂN
-CreateBtn("AIM", 40, function(b) 
-    Config.Aimbot = not Config.Aimbot 
-    b.Text = "AIM: " .. (Config.Aimbot and "ON" or "OFF")
+mt.__index = newcclosure(function(self, idx)
+    if self == Mouse and (idx == "Hit" or idx == "Target") and _G.MoaiConfig.SilentAim then
+        local target = GetClosestTarget()
+        if target and target.Character and target.Character:FindFirstChild("HumanoidRootPart") then
+            return (idx == "Hit" and target.Character.HumanoidRootPart.CFrame or target.Character.HumanoidRootPart)
+        end
+    end
+    return oldIndex(self, idx)
 end)
+setreadonly(mt, true)
 
-CreateBtn("ESP", 75, function(b) 
-    Config.ESP = not Config.ESP 
-    b.Text = "ESP: " .. (Config.ESP and "ON" or "OFF")
-end)
-
--- VÒNG LẶP AIMBOT
+-- 4. TĂNG HITBOX ĐỐI THỦ (Phóng to người chơi khác)
 RunService.RenderStepped:Connect(function()
-    if Config.Aimbot then
-        local target = GetTarget()
-        if target then
-            local targetPos = target.Character[Config.TargetPart].Position
-            Camera.CFrame = Camera.CFrame:Lerp(CFrame.new(Camera.CFrame.Position, targetPos), Config.Smoothness)
+    FOVCircle.Position = Vector2.new(Mouse.X, Mouse.Y + 36)
+    
+    for _, p in pairs(Players:GetPlayers()) do
+        if p ~= LocalPlayer and p.Character and p.Character:FindFirstChild("HumanoidRootPart") then
+            if _G.MoaiConfig.TeamCheck and p.Team == LocalPlayer.Team then 
+                p.Character.HumanoidRootPart.Size = Vector3.new(2, 2, 1) -- Reset kích thước đồng đội
+                p.Character.HumanoidRootPart.CanCollide = true
+                continue 
+            end
+            
+            local hrp = p.Character.HumanoidRootPart
+            hrp.Size = Vector3.new(_G.MoaiConfig.HitboxSize, _G.MoaiConfig.HitboxSize, _G.MoaiConfig.HitboxSize)
+            hrp.Transparency = _G.MoaiConfig.HitboxTransparency
+            hrp.Color = Color3.fromRGB(255, 0, 0)
+            hrp.Material = Enum.Material.Neon
+            hrp.CanCollide = false -- Tránh việc bạn bị đâm vào hitbox khổng lồ này
         end
     end
 end)
 
-print("🗿 MOAI HUB PREMIUM ACTIVATED - PC VERSION")
+print("🗿 MOAI HUB: SILENT AIM & BIG HITBOX ACTIVATED!")
